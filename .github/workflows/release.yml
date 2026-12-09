@@ -33,7 +33,7 @@ jobs:
           {
             echo "version=$version"
             echo "ghcr=ghcr.io/stylle/nest-panel"
-            echo "tags=ghcr.io/stylle/nest-panel:$version ghcr.io/stylle/nest-panel:latest"
+            printf 'tags<<EOF\nghcr.io/stylle/nest-panel:%s\nghcr.io/stylle/nest-panel:latest\nEOF\n' "$version"
           } >> "$GITHUB_OUTPUT"
 
       - name: Build and push multi-arch image to GHCR
