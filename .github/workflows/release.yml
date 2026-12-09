@@ -68,14 +68,20 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Log in to Docker Hub
+        id: dhlogin
         if: steps.hub.outputs.ready == 'true'
+        continue-on-error: true
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      - name: Warn when Docker Hub is unavailable
+        if: steps.hub.outputs.ready == 'true' && steps.dhlogin.outcome != 'success'
+        run: echo "::warning::Docker Hub login failed (expired token?). The GHCR image is still published."
+
       - name: Mirror to Docker Hub
-        if: steps.hub.outputs.ready == 'true'
+        if: steps.hub.outputs.ready == 'true' && steps.dhlogin.outcome == 'success'
         env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
