@@ -1,9 +1,14 @@
+export type ExtraLink = {
+  label?: string;
+  url: string;
+};
 export type Site = {
   id: string;
   title: string;
   url: string;
   description: string;
   icon: string;
+  extraLinks?: ExtraLink[];
 };
 export type Group = {
   id: string;

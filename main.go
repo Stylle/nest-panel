@@ -32,17 +32,23 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const version = "0.2.4"
+const version = "0.3.0"
 
 //go:embed all:web
 var frontend embed.FS
 
+type ExtraLink struct {
+	Label string `json:"label,omitempty"`
+	URL   string `json:"url"`
+}
+
 type Site struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	URL         string `json:"url"`
-	Description string `json:"description"`
-	Icon        string `json:"icon"`
+	ID          string      `json:"id"`
+	Title       string      `json:"title"`
+	URL         string      `json:"url"`
+	Description string      `json:"description"`
+	Icon        string      `json:"icon"`
+	ExtraLinks  []ExtraLink `json:"extraLinks,omitempty"`
 }
 type Group struct {
 	ID     string `json:"id"`
@@ -238,6 +244,17 @@ func validateConfig(c Config) error {
 			}
 			if s.Icon != "" && !validHash(s.Icon) {
 				return errors.New("Invalid icon")
+			}
+			if len(s.ExtraLinks) > 8 {
+				return errors.New("Too many extra links")
+			}
+			for _, link := range s.ExtraLinks {
+				if len(link.Label) > 40 {
+					return errors.New("Extra link label is too long")
+				}
+				if _, e := validURL(link.URL); e != nil {
+					return e
+				}
 			}
 		}
 	}

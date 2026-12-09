@@ -38,8 +38,10 @@ import {
   PhTrash,
   PhSquaresFour,
   PhLink,
+  PhCopy,
 } from "@phosphor-icons/vue";
 import type { Config, Site, Group, Candidate } from "./types";
+import { sampleImageLuminance } from "./luminance";
 const failedIcons = ref(new Set<string>());
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
 // getRandomValues is also available on LAN deployments served over HTTP.
@@ -177,6 +179,85 @@ const surfaceOpacity = computed({
   },
 });
 const siteStyle = computed(() => theme.value?.layout === "cards" ? "horizontal" : theme.value?.icons === "floating" ? "floating" : "glass");
+
+// Right-click menu and automatic glass text colour.
+const contextMenu = ref<{ x: number; y: number; site: Site; group: Group } | null>(null);
+let pressTimer: ReturnType<typeof setTimeout> | undefined;
+let longPressed = false;
+const wallpaperLuma = ref<number | null>(null);
+const surfaceAlpha = computed(() => surfaceOpacity.value / 100);
+const surfaceDark = computed(() => {
+  if (!theme.value?.background || wallpaperLuma.value == null) return !lightMode.value;
+  const overlay = lightMode.value ? 1 : 0;
+  const luma = wallpaperLuma.value * (1 - surfaceAlpha.value) + overlay * surfaceAlpha.value;
+  return luma < 0.5;
+});
+const backgroundDark = computed(() => {
+  if (!theme.value?.background || wallpaperLuma.value == null) return !lightMode.value;
+  return wallpaperLuma.value < 0.5;
+});
+watch(
+  () => theme.value?.background,
+  async (background) => {
+    wallpaperLuma.value = background ? await sampleImageLuminance(iconURL(background)) : null;
+  },
+  { immediate: true },
+);
+function openContextMenu(event: MouseEvent | PointerEvent, s: Site, g: Group) {
+  if (!session.value.authenticated || edit.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const width = 244;
+  const height = 300;
+  contextMenu.value = {
+    x: Math.max(8, Math.min(event.clientX, innerWidth - width - 8)),
+    y: Math.max(8, Math.min(event.clientY, innerHeight - height - 8)),
+    site: s,
+    group: g,
+  };
+}
+function closeContextMenu() { contextMenu.value = null; }
+function startLongPress(event: PointerEvent, s: Site, g: Group) {
+  if (event.pointerType !== "touch") return;
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => {
+    longPressed = true;
+    openContextMenu(event, s, g);
+  }, 520);
+}
+function cancelLongPress() { clearTimeout(pressTimer); }
+function cardClick(event: MouseEvent) {
+  if (longPressed) {
+    longPressed = false;
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+  if (edit.value) event.preventDefault();
+}
+function contextEdit() { const c = contextMenu.value; if (!c) return; contextMenu.value = null; editSite(c.site, c.group.id); }
+function contextOrganize() { const c = contextMenu.value; if (!c) return; active.value = c.group.id; edit.value = true; contextMenu.value = null; }
+function contextRemove() { const c = contextMenu.value; if (!c) return; contextMenu.value = null; removeSite(c.site); }
+function openLink(url: string) {
+  if (!url) return;
+  contextMenu.value = null;
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+async function copyLink(url: string) {
+  try {
+    await navigator.clipboard.writeText(url);
+    notice(tr("链接已复制", "Link copied"));
+  } catch {
+    error.value = tr("复制失败，请手动复制", "Copy failed; copy it manually");
+  }
+  contextMenu.value = null;
+}
+function addExtraLink() {
+  if (!site.value.extraLinks) site.value.extraLinks = [];
+  if (site.value.extraLinks.length >= 8) return;
+  site.value.extraLinks.push({ label: "", url: "" });
+}
+function removeExtraLink(index: number) { site.value.extraLinks?.splice(index, 1); }
 
 function selectCategory(id: string) {
   if (active.value !== id) edit.value = false;
@@ -371,12 +452,14 @@ function newSite(group?: string) {
     url: "",
     description: "",
     icon: "",
+    extraLinks: [],
   };
   siteGroup.value = group || config.value?.groups[0]?.id || "";
   openModal("site");
 }
 function editSite(s: Site, g: string) {
-  site.value = { ...s };
+  site.value = clone(s);
+  if (!site.value.extraLinks) site.value.extraLinks = [];
   siteGroup.value = g;
   openModal("site");
 }
@@ -408,6 +491,22 @@ async function saveSite() {
   await run(async () => {
     if (!config.value || !siteGroup.value)
       throw new Error(tr("请先创建分组", "Create a group first"));
+    const extras = (site.value.extraLinks || [])
+      .map((link) => ({ label: (link.label || "").trim(), url: (link.url || "").trim() }))
+      .filter((link) => link.url);
+    if (extras.length > 8)
+      throw new Error(tr("最多添加 8 个备用链接", "At most 8 alternate links"));
+    for (const link of extras) {
+      let parsed: URL;
+      try {
+        parsed = new URL(link.url);
+      } catch {
+        throw new Error(tr("备用链接格式不正确", "Invalid alternate link"));
+      }
+      if (!/^https?:$/.test(parsed.protocol))
+        throw new Error(tr("备用链接必须使用 HTTP(S)", "Alternate links must use HTTP(S)"));
+    }
+    site.value = { ...site.value, extraLinks: extras };
     const next = clone(config.value);
     let previousIndex = -1;
     for (const g of next.groups) {
@@ -734,7 +833,8 @@ function keydown(e: KeyboardEvent) {
     document.querySelector<HTMLInputElement>("#search")?.focus();
   }
   if (e.key === "Escape") {
-    if (modal.value) closeModal();
+    if (contextMenu.value) contextMenu.value = null;
+    else if (modal.value) closeModal();
     else menu.value = false;
   }
   if (e.key === "Tab" && modal.value && dialog.value) {
@@ -769,6 +869,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   cancelled = true;
+  clearTimeout(pressTimer);
   clearTimeout(toastTimer);
   clearTimeout(clockTimer);
   systemTheme.removeEventListener("change", updateSystemTheme);
@@ -785,6 +886,8 @@ onBeforeUnmount(() => {
     :data-density="theme?.density || 'standard'"
     :data-site-style="siteStyle"
     :data-mask-tone="lightMode ? 'white' : 'black'"
+    :data-surface-dark="surfaceDark"
+    :data-bg-dark="backgroundDark"
     :data-navigation="theme?.navigation || 'top'"
     :data-surface="theme?.surface || 'glass'"
     :class="{
@@ -1077,14 +1180,21 @@ onBeforeUnmount(() => {
                   ><article
                     v-show="g.sites.some((x) => x.id === s.id)"
                     class="site-card"
+                    :class="{ 'has-extra': !edit && s.extraLinks?.length }"
                     :title="s.description || s.title"
+                    @contextmenu.prevent="openContextMenu($event, s, g)"
+                    @pointerdown="startLongPress($event, s, g)"
+                    @pointerup="cancelLongPress"
+                    @pointercancel="cancelLongPress"
+                    @pointermove="cancelLongPress"
+                    @pointerleave="cancelLongPress"
                   >
                     <a
                       :href="s.url"
                       target="_blank"
                       rel="noopener noreferrer"
                       :tabindex="edit ? -1 : 0"
-                      @click="edit && $event.preventDefault()"
+                      @click="cardClick"
                       ><span
                         class="site-icon"
                         :style="{ '--icon-hue': iconHue(s.id) }"
@@ -1106,6 +1216,16 @@ onBeforeUnmount(() => {
                         ><small>{{ domain(s.url) }}</small></span
                       ><PhArrowSquareOut class="open-arrow" :size="16"
                     /></a>
+                    <button
+                      v-if="!edit && s.extraLinks?.length"
+                      class="extra-toggle"
+                      type="button"
+                      :aria-label="tr('更多链接', 'More links')"
+                      :title="tr('更多链接', 'More links')"
+                      @click.prevent.stop="openContextMenu($event, s, g)"
+                    >
+                      <PhDotsThree :size="18" weight="bold" />
+                    </button>
                     <div v-if="edit" class="site-actions">
                       <button
                         @click="editSite(s, g.id)"
@@ -1860,6 +1980,22 @@ onBeforeUnmount(() => {
                 rows="2"
               ></textarea>
             </label>
+            <fieldset class="extra-links">
+              <legend>{{ tr("备用链接（可选）", "Alternate links (optional)") }}</legend>
+              <p class="extra-hint">
+                {{ tr("卡片默认打开主地址；备用地址可从卡片右下角或右键菜单打开。", "The card opens the main URL; alternate URLs open from the corner menu or right-click.") }}
+              </p>
+              <div v-for="(link, index) in site.extraLinks" :key="index" class="extra-row">
+                <input v-model="link.label" maxlength="40" :placeholder="tr('名称，如 内网', 'Label, e.g. LAN')" />
+                <input v-model="link.url" type="url" maxlength="2048" placeholder="https://example.com" />
+                <button type="button" class="text-button" :aria-label="tr('移除备用链接', 'Remove alternate link')" @click="removeExtraLink(index)">
+                  <PhX :size="16" />
+                </button>
+              </div>
+              <button v-if="(site.extraLinks?.length || 0) < 8" type="button" class="text-button add-extra" @click="addExtraLink">
+                <PhPlus :size="15" />{{ tr("添加备用链接", "Add alternate link") }}
+              </button>
+            </fieldset>
             <div class="row icon-upload">
               <span class="site-icon"
                 ><img
@@ -1960,6 +2096,31 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="toast" class="toast" role="status">
         <PhCheck :size="18" />{{ toast }}
+      </div>
+      <div v-if="contextMenu" class="context-backdrop" @click="closeContextMenu" @contextmenu.prevent="closeContextMenu"></div>
+      <div v-if="contextMenu" class="context-menu" role="menu" :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }">
+        <p class="context-title">{{ contextMenu.site.title }}</p>
+        <button type="button" role="menuitem" @click="openLink(contextMenu.site.url)">
+          <PhArrowSquareOut :size="16" />{{ tr("打开网站", "Open website") }}
+        </button>
+        <template v-if="contextMenu.site.extraLinks?.length">
+          <span class="context-label">{{ tr("备用链接", "Alternate links") }}</span>
+          <button v-for="(link, index) in contextMenu.site.extraLinks" :key="index" type="button" role="menuitem" @click="openLink(link.url)">
+            <PhLink :size="16" /><span class="context-ellipsis">{{ link.label || domain(link.url) }}</span>
+          </button>
+        </template>
+        <button type="button" role="menuitem" @click="copyLink(contextMenu.site.url)">
+          <PhCopy :size="16" />{{ tr("复制链接", "Copy link") }}
+        </button>
+        <button type="button" role="menuitem" @click="contextEdit">
+          <PhPencilSimple :size="16" />{{ tr("编辑网站", "Edit website") }}
+        </button>
+        <button type="button" role="menuitem" @click="contextOrganize">
+          <PhDotsSixVertical :size="16" />{{ tr("整理此分组", "Organize this group") }}
+        </button>
+        <button type="button" role="menuitem" class="danger" @click="contextRemove">
+          <PhTrash :size="16" />{{ tr("移除网站", "Remove website") }}
+        </button>
       </div>
     </div>
   </div>
