@@ -76,6 +76,12 @@ jobs:
 
       - name: Mirror to Docker Hub
         if: steps.hub.outputs.ready == 'true'
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           docker buildx imagetools create -t "stylle/nest-panel:latest" "ghcr.io/stylle/nest-panel:latest"
-          docker buildx imagetools create -t "stylle/nest-panel:${{ github.ref_name }}" "ghcr.io/stylle/nest-panel:${{ steps.meta.outputs.version }}"
+          docker buildx imagetools create -t "stylle/nest-panel:${GITHUB_REF_NAME}" "ghcr.io/stylle/nest-panel:${VERSION}"
+          # Keep the bare version tag used by the README and compose examples.
+          if [ "${GITHUB_REF_NAME}" != "${VERSION}" ]; then
+            docker buildx imagetools create -t "stylle/nest-panel:${VERSION}" "ghcr.io/stylle/nest-panel:${VERSION}"
+          fi
