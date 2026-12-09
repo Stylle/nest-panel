@@ -42,6 +42,7 @@ import {
 } from "@phosphor-icons/vue";
 import type { Config, Site, Group, Candidate } from "./types";
 import { sampleImageLuminance } from "./luminance";
+import defaultWallpaper from "./assets-default.webp";
 const failedIcons = ref(new Set<string>());
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
 // getRandomValues is also available on LAN deployments served over HTTP.
@@ -187,19 +188,19 @@ let longPressed = false;
 const wallpaperLuma = ref<number | null>(null);
 const surfaceAlpha = computed(() => surfaceOpacity.value / 100);
 const surfaceDark = computed(() => {
-  if (!theme.value?.background || wallpaperLuma.value == null) return !lightMode.value;
+  if (wallpaperLuma.value == null) return !lightMode.value;
   const overlay = lightMode.value ? 1 : 0;
   const luma = wallpaperLuma.value * (1 - surfaceAlpha.value) + overlay * surfaceAlpha.value;
   return luma < 0.5;
 });
 const backgroundDark = computed(() => {
-  if (!theme.value?.background || wallpaperLuma.value == null) return !lightMode.value;
+  if (wallpaperLuma.value == null) return !lightMode.value;
   return wallpaperLuma.value < 0.5;
 });
 watch(
-  () => theme.value?.background,
+  () => theme.value?.background || "",
   async (background) => {
-    wallpaperLuma.value = background ? await sampleImageLuminance(iconURL(background)) : null;
+    wallpaperLuma.value = await sampleImageLuminance(background ? iconURL(background) : "");
   },
   { immediate: true },
 );
@@ -880,7 +881,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="app"
+    class="app has-wallpaper"
     :data-layout="theme?.layout || 'cards'"
     :data-icons="theme?.icons || 'original'"
     :data-density="theme?.density || 'standard'"
@@ -891,7 +892,6 @@ onBeforeUnmount(() => {
     :data-navigation="theme?.navigation || 'top'"
     :data-surface="theme?.surface || 'glass'"
     :class="{
-      'has-background': !!theme?.background,
       'is-settings': !!settings,
     }"
     :style="{
@@ -903,9 +903,8 @@ onBeforeUnmount(() => {
     }"
   >
     <div
-      v-if="theme?.background"
       class="wallpaper"
-      :style="{ backgroundImage: `url(${iconURL(theme.background)})` }"
+      :style="{ backgroundImage: `url(${theme?.background ? iconURL(theme.background) : defaultWallpaper})` }"
     ></div>
     <div class="shell">
       <header class="topbar">

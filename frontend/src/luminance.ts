@@ -1,8 +1,10 @@
 // Sample the visible wallpaper and decide whether text on the glass should be light.
+import defaultWallpaper from "./assets-default.webp";
+
 const cache = new Map<string, number | null>()
 
 export function sampleImageLuminance(src: string): Promise<number | null> {
-  const key = (src || '').trim()
+  const key = (src || defaultWallpaper).trim()
   if (!key || typeof window === 'undefined' || typeof document === 'undefined')
     return Promise.resolve(null)
   if (cache.has(key)) return Promise.resolve(cache.get(key) ?? null)
