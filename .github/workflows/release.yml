@@ -12,13 +12,26 @@ permissions:
 
 jobs:
   image:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
       - uses: docker/setup-qemu-action@v3
 
       - uses: docker/setup-buildx-action@v3
+
+      - name: Check Docker Hub credentials
+        id: hub
+        env:
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$DH_USER" ] && [ -n "$DH_TOKEN" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::DOCKERHUB_USERNAME / DOCKERHUB_TOKEN are not set in this repository; publishing to GHCR only."
+          fi
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -27,42 +40,42 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Derive image tags
+      - name: Derive tags
         id: meta
         run: |
           version="${GITHUB_REF_NAME#v}"
           {
             echo "version=$version"
-            echo "ghcr=ghcr.io/stylle/nest-panel"
-            printf 'tags<<EOF\nghcr.io/stylle/nest-panel:%s\nghcr.io/stylle/nest-panel:latest\nEOF\n' "$version"
+            printf 'ghcr_tags<<EOF\nghcr.io/stylle/nest-panel:%s\nghcr.io/stylle/nest-panel:latest\nEOF\n' "$version"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Build and push multi-arch image to GHCR
+      - name: Build and push multi-arch image
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ steps.meta.outputs.ghcr_tags }}
           labels: |
             org.opencontainers.image.title=Nest Panel
             org.opencontainers.image.version=${{ steps.meta.outputs.version }}
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.description=Lightweight single-user navigation panel with portable icons, themes and Sun-Panel JSON import
+          sbom: true
+          provenance: mode=max
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Mirrors the published manifest to Docker Hub without rebuilding.
-      # Enable by adding the repository variable DOCKERHUB_USERNAME and the
-      # secret DOCKERHUB_TOKEN (a Docker Hub access token).
+      - name: Log in to Docker Hub
+        if: steps.hub.outputs.ready == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Mirror to Docker Hub
-        if: vars.DOCKERHUB_USERNAME != ''
-        env:
-          DH_USER: ${{ vars.DOCKERHUB_USERNAME }}
-          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        if: steps.hub.outputs.ready == 'true'
         run: |
-          echo "$DH_TOKEN" | docker login -u "$DH_USER" --password-stdin
-          for tag in "${{ steps.meta.outputs.version }}" latest; do
-            docker buildx imagetools create -t "stylle/nest-panel:$tag" "ghcr.io/stylle/nest-panel:$tag"
-          done
+          docker buildx imagetools create -t "stylle/nest-panel:latest" "ghcr.io/stylle/nest-panel:latest"
+          docker buildx imagetools create -t "stylle/nest-panel:${{ github.ref_name }}" "ghcr.io/stylle/nest-panel:${{ steps.meta.outputs.version }}"
